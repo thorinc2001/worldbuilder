@@ -19,6 +19,7 @@ World Builder is a free Windows app that makes and runs Minecraft Bedrock server
 - **Installs add-ons** from `.mcpack` and `.mcaddon` files, with on and off switches.
 - **Backs up by itself** before a server starts, and can go back to any backup. You can also back up while people play.
 - **Updates servers to the newest version** when you choose Start, or any time with **Check for Updates**, **Update Now** or **Update All**. Worlds, settings, players and add-ons are kept, and the world is backed up first.
+- **Looks after remote servers too.** Run servers in a Docker container on another computer, so they stay on when the PC is off. Parents and kids get their own logins.
 - **Is hard to break.** Deleted servers move to a "Deleted Servers" folder.
 
 ## Requirements
@@ -65,9 +66,53 @@ The simplest way is [Tailscale](https://tailscale.com/) on both computers; the *
 
 You can also forward the server's port on your router, for both TCP and UDP. You then need to put your public address in **Settings > Network** and widen the Windows Firewall rule yourself. Keep the server invite only, and keep **Check who players are** on.
 
+## Remote servers with Docker
+
+World Builder Remote is a container that runs any number of Bedrock servers on a Linux computer in your home. You look after them from World Builder on your PC, with the same pages as local servers.
+
+![Logins for a remote server](docs/logins.png)
+
+### Set it up
+
+You need a 64-bit Intel or AMD computer running Linux, with Docker and the Compose plugin. Mojang doesn't make its server for ARM, so a Raspberry Pi or an Apple silicon Mac won't work.
+
+1. Download `install-worldbuilder-remote.sh` from the [Releases page](../../releases) and copy it to the Docker computer.
+2. Run `bash install-worldbuilder-remote.sh` and pick a username and password for the first parent.
+3. Note the **address** and **security code** it shows at the end.
+4. In World Builder on your PC, choose **Remote Servers > Connect to a Server**. Type the address, check that the security code matches, and sign in.
+
+Run a newer copy of the script to update the container. Logins, servers and worlds stay.
+
+**From this repository or Portainer:** run `docker compose up -d --build`, or make a Portainer stack from this repository. Set `WB_USER` and `WB_PASSWORD` to choose the first login. If you leave the password empty, a random one is written to the container's log.
+
+### Logins
+
+| Login | May do |
+| --- | --- |
+| Kid | Start, stop and update servers, save backups, use Magic, help players |
+| Kid who can build | Also make servers (invite only), change game and speed settings, worlds and add-ons, and send players away |
+| Parent | Everything, including invites, logins, network settings, the console and deleting |
+
+Add logins in **Remote Servers > your server > Logins**. The container checks these rules itself, not only the app.
+
+Forgot the parent password? On the Docker computer, run this, then type a new password and press Enter:
+
+```bash
+docker exec -i worldbuilder worldbuilder set-login YourName parent
+```
+
+### Good to know
+
+- **Home network only.** The container refuses sign-ins from outside private networks, including Tailscale. Don't forward its port on your router.
+- **Host networking.** The container uses the computer's own network, because Minecraft's connection type and LAN list need it. Port 8765 (TCP) is for World Builder. Each Minecraft server uses one port, for TCP and UDP, starting at 19132. The LAN list uses UDP 7551.
+- **Another Bedrock server on the same computer** can stay. World Builder picks a free port. If the other server already uses the LAN list, add the new one in Minecraft by address.
+- **It runs by itself.** Servers that were on come back after a restart. Worlds are backed up once a day, and servers update while nobody is playing. Both can be turned off.
+- **Everything is in the Docker volume `worldbuilder-data`.** Deleting that volume deletes your worlds and their backups. To copy the backups out: `docker cp worldbuilder:/data/backups .`
+- **Sign-ins are protected.** Traffic is encrypted, passwords are stored only as salted hashes, and guessing is slowed down. World Builder remembers the container's certificate and refuses to connect if it changes.
+
 ## Good to know
 
-- Closing World Builder stops running servers, after asking. The world is saved first.
+- Closing World Builder stops the servers on that PC, after asking. Remote servers keep running. The world is saved first.
 - Most settings are used the next time the server starts. World Builder offers a restart when one is needed.
 - Turning on **Cheats** switches off achievements in that world.
 - Backups go to the same folder as World Saver if you use it, otherwise `Documents\World Saver Backups`. The newest 10 automatic ones are kept for each world.
@@ -76,7 +121,7 @@ You can also forward the server's port on your router, for both TCP and UDP. You
 
 ## Project status
 
-Version 1.1.0 is new. It was tested on a Windows compatibility layer (Wine) with a stand-in for the Minecraft server, not yet with the real server on a real PC. Try it with a new world before you trust it with one you love. If something goes wrong, please [open an issue](../../issues) with your Windows version, the Minecraft version and the text from the **Console** page.
+Version 1.2.0 adds remote servers. The container was tested with a stand-in for the Minecraft server, not yet with Mojang's real Linux server. Try it with a new world first. If something goes wrong, please [open an issue](../../issues) with the Minecraft version and the text from the **Console** page or `docker logs worldbuilder`.
 
 ## Build from source
 
@@ -87,10 +132,11 @@ go test ./engine
 go build -trimpath -ldflags "-s -w -H windowsgui" -o "World Builder.exe" .
 ```
 
-To make a new one-file installer (needs Python 3):
+To make new one-file installers for Windows and for Docker (needs Python 3):
 
 ```powershell
 python installer/make.py "Install World Builder.cmd"
+python installer/make.py install-worldbuilder-remote.sh
 ```
 
 On Linux or macOS, `go run . /path/to/test/home` serves the app in a browser so you can work on the interface, and `go test ./...` runs all the tests.
@@ -103,6 +149,9 @@ On Linux or macOS, `go run . /path/to/test/home` serves the app in a browser so 
 | `addons.go` | Behavior and resource packs |
 | `web.go`, `ui/` | The interface and its actions |
 | `main_windows.go`, `win_windows.go` | App window, installing, firewall and icons |
+| `remote.go` | The container's side: logins, roles and encryption |
+| `hosts.go` | The PC's side of remote servers |
+| `Dockerfile`, `docker-compose.yml` | The container |
 | `engine/` | World scanning, backup and restore, shared with World Saver |
 | `installer/` | The one-file installer |
 

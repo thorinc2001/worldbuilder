@@ -1,0 +1,25 @@
+name: worldbuilder
+services:
+  worldbuilder:
+    build: .
+    image: worldbuilder-remote
+    container_name: worldbuilder
+    # Minecraft's connection type and the LAN list need the real network of the computer.
+    network_mode: host
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 2m # time to save worlds
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      TZ: ${TZ:-America/Chicago}
+      WB_PORT: ${WB_PORT:-8765}
+      # Only used the very first time, to make the first parent login.
+      # Leave the password empty to get a random one in the log.
+      WB_USER: ${WB_USER:-parent}
+      WB_PASSWORD: ${WB_PASSWORD:-}
+    volumes:
+      - worldbuilder-data:/data
+volumes:
+  worldbuilder-data:
+    name: worldbuilder-data

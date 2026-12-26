@@ -25,7 +25,7 @@ import (
 	"worldbuilder/engine"
 )
 
-const version = "1.1.0"
+const version = "1.2.0"
 
 //go:embed ui
 var uiFiles embed.FS
@@ -42,6 +42,12 @@ type platform interface {
 	FolderIcon(dir string)
 	Prepare(c *exec.Cmd)
 	Adopt(c *exec.Cmd)
+	ServersDir() string
+	BackupsDir() string // empty: share World Saver's folder
+	PortFree(port int) bool
+	LanFree() bool
+	Protect(b []byte) ([]byte, error) // for saved sign-ins
+	Unprotect(b []byte) ([]byte, error)
 	Allow(dir string) error // asks for a grown-up's OK, then opens the firewall
 }
 
@@ -67,6 +73,7 @@ type App struct {
 	lastHit time.Time
 	token   string
 	host    string
+	hosts   Hosts
 }
 
 func newApp(pf platform) *App {
@@ -204,7 +211,7 @@ func (a *App) create(ctx context.Context, n newServer) (string, error) {
 	if err := install(ctx, zipPath, tmp, func(f float64) { a.say("Building your server", 60+f*25) }); err != nil {
 		return "", err
 	}
-	port, lan := strconv.Itoa(a.freePort()), !a.lanTaken("")
+	port, lan := strconv.Itoa(a.freePort()), !a.lanTaken("") && a.pf.LanFree()
 	s := Server{Meta: Meta{ID: newID(), Name: name, Icon: n.Icon, Version: ver, Created: time.Now().UnixMilli(), Friends: []Friend{}}, Dir: tmp}
 	p, err := s.props()
 	if err != nil {
@@ -402,6 +409,7 @@ func (a *App) play(ctx context.Context, s Server) error {
 	if err := a.start(s); err != nil {
 		return err
 	}
+	a.setWanted(s.ID, true)
 	p := a.proc(s.ID)
 	for i := 0; i < 1200; i++ { // big worlds can take a while; after 2 minutes the page keeps watching instead
 		p.mu.Lock()
@@ -517,6 +525,7 @@ func reply(w http.ResponseWriter, v any, err error) {
 }
 
 type body struct {
+	Password                                                                          string
 	ID, Name, XUID, Level, Do, Value, Text, From, World, Seed, Icon, PNG, Path, Title string
 	On                                                                                bool
 	New                                                                               newServer
@@ -524,7 +533,8 @@ type body struct {
 	Settings                                                                          Settings
 }
 
-func (a *App) handler() http.Handler {
+// api has every action. The app's window and the remote server each put their own guard in front of it.
+func (a *App) api() *http.ServeMux {
 	m := http.NewServeMux()
 	get := func(path string, f func(r *http.Request) (any, error)) {
 		m.HandleFunc("GET /api/"+path, func(w http.ResponseWriter, r *http.Request) { v, err := f(r); reply(w, v, err) })
@@ -566,9 +576,6 @@ func (a *App) handler() http.Handler {
 			}
 		}
 	}
-
-	ui, _ := fs.Sub(uiFiles, "ui")
-	m.Handle("GET /", http.FileServer(http.FS(ui)))
 
 	get("state", func(*http.Request) (any, error) {
 		l := []view{}
@@ -699,7 +706,7 @@ func (a *App) handler() http.Handler {
 	post("add-existing", func(b body) (any, error) {
 		d := filepath.Clean(b.Path)
 		if !filepath.IsAbs(d) || !isFile(filepath.Join(d, serverExe)) {
-			return nil, errors.New("that folder has no bedrock_server.exe in it")
+			return nil, errors.New("that folder has no " + serverExe + " in it")
 		}
 		for _, s := range a.servers() {
 			if strings.EqualFold(s.Dir, d) {
@@ -734,7 +741,10 @@ func (a *App) handler() http.Handler {
 	on("play", func(s Server, b body) (any, error) {
 		return nil, a.startServerJob(s)
 	})
-	on("stop", func(s Server, b body) (any, error) { return nil, a.stop(s.ID, 60*time.Second) })
+	on("stop", func(s Server, b body) (any, error) {
+		a.setWanted(s.ID, false)
+		return nil, a.stop(s.ID, 60*time.Second)
+	})
 	post("check-updates", func(body) (any, error) {
 		r, err := latest(context.Background())
 		if err != nil {
@@ -946,6 +956,7 @@ func (a *App) handler() http.Handler {
 		}
 		t := strings.TrimPrefix(strings.TrimSpace(b.Text), "/")
 		if t == "stop" {
+			a.setWanted(s.ID, false)
 			return nil, a.stop(s.ID, 60*time.Second)
 		}
 		if err := p.send(t); err != nil {
@@ -996,6 +1007,15 @@ func (a *App) handler() http.Handler {
 	on("open", func(s Server, b body) (any, error) { return nil, a.pf.Open(s.Dir) })
 	on("add-to-game", func(s Server, b body) (any, error) {
 		return nil, a.pf.Open("minecraft:?addExternalServer=" + strings.ReplaceAll(folderName(s.Name, "My Server"), " ", "%20") + "%7C127.0.0.1:" + a.view(s).Port)
+	})
+	// The same for a remote server, whose address the page already knows.
+	post("add-remote-to-game", func(b body) (any, error) {
+		h, _, err := net.SplitHostPort(b.Path)
+		if ad, e := cleanAddress(b.Path); err != nil || e != nil || ad != b.Path {
+			return nil, errors.New("bad request")
+		}
+		_, port, _ := net.SplitHostPort(b.Path)
+		return nil, a.pf.Open("minecraft:?addExternalServer=" + strings.ReplaceAll(folderName(b.Name, "My Server"), " ", "%20") + "%7C" + h + ":" + port)
 	})
 	post("link", func(b body) (any, error) {
 		l := map[string]string{"eula": "https://www.minecraft.net/eula", "privacy": "https://go.microsoft.com/fwlink/?LinkId=521839", "download": "https://www.minecraft.net/download/server/bedrock"}[b.Name]
@@ -1071,7 +1091,7 @@ func (a *App) handler() http.Handler {
 			if r.PathValue("kind") == "server" {
 				ver := zipName.FindStringSubmatch(name)
 				if ver == nil || checkServerZip(file) != nil {
-					return nil, errors.New("choose the Windows server zip from minecraft.net, named like bedrock-server-1.26.70.3.zip")
+					return nil, errors.New("choose the right server zip from minecraft.net, named like bedrock-server-1.26.70.3.zip")
 				}
 				if err := os.MkdirAll(a.cacheDir(), 0o755); err != nil {
 					return nil, err
@@ -1096,6 +1116,15 @@ func (a *App) handler() http.Handler {
 		}()
 		reply(w, v, err)
 	})
+
+	a.hostRoutes(m, get, post)
+	return m
+}
+
+func (a *App) handler() http.Handler {
+	m := a.api()
+	ui, _ := fs.Sub(uiFiles, "ui")
+	m.Handle("GET /", http.FileServer(http.FS(ui)))
 
 	// Only the app's own window may talk to it: loopback host, secret cookie, same origin.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

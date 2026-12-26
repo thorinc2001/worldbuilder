@@ -72,7 +72,7 @@ func TestLevelStaysInside(t *testing.T) {
 }
 
 func TestLines(t *testing.T) {
-	a := &App{procs: map[string]*Proc{}, pf: dev{t.TempDir()}}
+	a := &App{procs: map[string]*Proc{}, pf: dev{box{t.TempDir()}}}
 	p := &Proc{state: "starting", rules: map[string]string{}, in: nopIn{}}
 	for _, l := range []string{"[2026-12-26 10:00:00:000 INFO] Server started.", "[x INFO] Player connected: A, B, xuid: 253", "[x INFO] Player connected: C, xuid: 254", "[x INFO] Player disconnected: A, B, xuid: 253, pfid: 1", "[x INFO] pvp = true, keepinventory = false"} {
 		a.line(p, l)

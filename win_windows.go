@@ -4,13 +4,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -430,4 +433,45 @@ func allowElevated(dir string) int {
 		return 1
 	}
 	return 0
+}
+
+// portBusy checks by connecting. Listening instead would make Windows show a firewall question.
+func portBusy(port int) bool {
+	c, err := net.DialTimeout("tcp4", "127.0.0.1:"+strconv.Itoa(port), 400*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+func (w *win) PortFree(port int) bool { return !portBusy(port) }
+func (w *win) LanFree() bool          { return true }
+func (w *win) ServersDir() string     { return filepath.Join(w.p.Home, "World Builder") }
+func (w *win) BackupsDir() string     { return "" }
+
+func blob(b []byte) *windows.DataBlob {
+	if len(b) == 0 {
+		return &windows.DataBlob{}
+	}
+	return &windows.DataBlob{Size: uint32(len(b)), Data: &b[0]}
+}
+
+// Protect encrypts a remote sign-in so only this Windows user can read it.
+func (w *win) Protect(b []byte) ([]byte, error) {
+	var out windows.DataBlob
+	if err := windows.CryptProtectData(blob(b), nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out); err != nil {
+		return nil, err
+	}
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	return append([]byte{}, unsafe.Slice(out.Data, out.Size)...), nil
+}
+
+func (w *win) Unprotect(b []byte) ([]byte, error) {
+	var out windows.DataBlob
+	if err := windows.CryptUnprotectData(blob(b), nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out); err != nil {
+		return nil, err
+	}
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	return append([]byte{}, unsafe.Slice(out.Data, out.Size)...), nil
 }

@@ -21,8 +21,10 @@ import (
 const (
 	metaName   = "worldbuilder.json"
 	deletedDir = "Deleted Servers"
-	serverExe  = "bedrock_server.exe"
 )
+
+// The container uses the Linux server instead.
+var serverExe, linkType = "bedrock_server.exe", "serverBedrockWindows"
 
 // Meta is what World Builder remembers about a server, kept inside the server's own folder.
 type Meta struct {
@@ -34,6 +36,7 @@ type Meta struct {
 	Identity bool     `json:"identity"` // identity key saved
 	Allowed  bool     `json:"allowed"`  // Windows Firewall set up
 	Broken   bool     `json:"broken"`   // an update was interrupted
+	Wanted   bool     `json:"wanted"`   // was on; a container starts it again after a restart
 	Friends  []Friend `json:"friends"`  // everyone who has joined
 }
 
@@ -91,7 +94,7 @@ func (a *App) settings() Settings {
 	s := Settings{AutoUpdate: true, AutoBackup: true, Keep: 10}
 	readJSON(filepath.Join(a.pf.DataDir(), "settings.json"), &s)
 	if s.Folder == "" {
-		s.Folder = filepath.Join(a.pf.Paths().Home, "World Builder")
+		s.Folder = a.pf.ServersDir()
 	}
 	if s.Added == nil {
 		s.Added = []string{}
@@ -111,6 +114,8 @@ func newID() string {
 	rand.Read(b)
 	return hex.EncodeToString(b)
 }
+
+func mkdir(p string) error { return os.MkdirAll(p, 0o755) }
 
 func isDir(p string) bool  { s, err := os.Stat(p); return err == nil && s.IsDir() }
 func isFile(p string) bool { s, err := os.Stat(p); return err == nil && s.Mode().IsRegular() }
@@ -240,11 +245,12 @@ func (a *App) freePort() int {
 			used[n] = true
 		}
 	}
-	for n := 19132; ; n += 2 { // 19133 is left out: old servers use it
-		if !used[n] {
+	for n := 19132; n < 60000; n += 2 { // 19133 is left out: old servers use it
+		if !used[n] && a.pf.PortFree(n) {
 			return n
 		}
 	}
+	return 19132
 }
 
 // lanTaken says whether another server already answers on the game's LAN list.

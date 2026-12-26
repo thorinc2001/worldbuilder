@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,16 +92,6 @@ var (
 	identityOK = "Saved server identity key"
 )
 
-// portBusy checks by connecting. Listening instead would make Windows show a firewall question.
-func portBusy(port int) bool {
-	c, err := net.DialTimeout("tcp4", "127.0.0.1:"+strconv.Itoa(port), 400*time.Millisecond)
-	if err != nil {
-		return false
-	}
-	c.Close()
-	return true
-}
-
 func (a *App) start(s Server) error {
 	a.startMu.Lock()
 	defer a.startMu.Unlock()
@@ -128,7 +117,7 @@ func (a *App) start(s Server) error {
 			}
 		}
 	}
-	if portBusy(port) {
+	if !a.pf.PortFree(port) {
 		return fmt.Errorf("port %d is already used by another program or server. Stop that one, or change the port in Settings", port)
 	}
 	c := exec.Command(exe)
@@ -142,7 +131,7 @@ func (a *App) start(s Server) error {
 	c.Stdout, c.Stderr = w, w
 	p := &Proc{id: s.ID, state: "starting", in: in, cmd: c, rules: map[string]string{}, started: time.Now(), props: pr.text(), done: make(chan struct{}), players: []Friend{}, log: []string{}}
 	if err := c.Start(); err != nil {
-		return fmt.Errorf("Windows couldn't start the server: %w", err)
+		return fmt.Errorf("the server couldn't be started: %w", err)
 	}
 	a.pf.Adopt(c)
 	a.mu.Lock()
@@ -318,6 +307,9 @@ func (a *App) stopAll(wait time.Duration) {
 
 // backupDir is shared with World Saver, so either app can use the other's backups.
 func (a *App) backupDir() string {
+	if d := a.pf.BackupsDir(); d != "" {
+		return d
+	}
 	var ws struct{ BackupDir string }
 	readJSON(filepath.Join(a.pf.Paths().Local, "World Saver", "settings.json"), &ws)
 	if ws.BackupDir != "" && filepath.IsAbs(ws.BackupDir) {

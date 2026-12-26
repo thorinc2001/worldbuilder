@@ -85,11 +85,11 @@ func latest(ctx context.Context) (Release, error) {
 		}
 		for _, x := range v.Result.Links {
 			u, err := url.Parse(x.DownloadURL)
-			if m := zipName.FindStringSubmatch(x.DownloadURL); x.DownloadType == "serverBedrockWindows" && err == nil && m != nil && trusted(u) {
+			if m := zipName.FindStringSubmatch(x.DownloadURL); x.DownloadType == linkType && err == nil && m != nil && trusted(u) {
 				return Release{m[1], x.DownloadURL}, nil
 			}
 		}
-		last = errors.New("Mojang's list has no Windows server")
+		last = errors.New("Mojang's list has no server for this computer")
 	}
 	return Release{}, fmt.Errorf("the newest Minecraft server couldn't be found. Check the internet connection (%w)", last)
 }
@@ -185,7 +185,7 @@ func checkServerZip(p string) error {
 			return nil
 		}
 	}
-	return errors.New("that isn't a Bedrock server for Windows")
+	return errors.New("that isn't the right Bedrock server for this computer")
 }
 
 // kept belongs to the player and survives an update.

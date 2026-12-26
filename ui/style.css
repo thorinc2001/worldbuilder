@@ -132,3 +132,6 @@ select.field{cursor:pointer;max-width:100%}
 ol{margin:6px 0 0;padding-left:28px}li{margin:4px 0}
 input[type=file]{display:none}
 @media(max-width:760px){.opt{grid-template-columns:1fr}}
+.dialog label{text-shadow:var(--shadow)}
+.dialog .bad:empty{display:none}
+.srow .btn{flex:none}

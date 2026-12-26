@@ -1,13 +1,32 @@
-"""Packs the source code and setup.ps1 into one double-clickable file."""
-import base64, hashlib, io, pathlib, sys, zipfile
+"""Packs the source code and a setup script into one file.
+
+A name ending in .sh makes the Docker setup for Linux; anything else makes the Windows setup."""
+import base64, hashlib, io, pathlib, sys, tarfile, zipfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
+files = [p for p in sorted(root.rglob("*")) if p.is_file() and p.relative_to(root).parts[0] not in ("dist", "docs", ".git")
+         and p.name != ".env" and p.suffix not in (".exe", ".cmd") and not p.name.startswith("testhook")]
 buf = io.BytesIO()
+
+if sys.argv[1].endswith(".sh"):
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for p in files:
+            info = t.gettarinfo(p, p.relative_to(root).as_posix())
+            info.uid = info.gid = 0
+            info.uname = info.gname = "root"
+            with p.open("rb") as f:
+                t.addfile(info, f)
+    data = buf.getvalue()
+    text = (root / "installer/setup-remote.sh").read_text(encoding="utf-8")
+    text += "#WORLDBUILDER-SOURCE " + hashlib.sha256(data).hexdigest() + "\n" + base64.encodebytes(data).decode()
+    out = pathlib.Path(sys.argv[1])
+    out.write_bytes(text.encode("utf-8"))
+    out.chmod(0o755)
+    sys.exit()
+
 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
-    for p in sorted(root.rglob("*")):
-        rel = p.relative_to(root)
-        if p.is_file() and rel.parts[0] not in ("dist", "docs", ".git") and p.suffix not in (".exe", ".cmd") and not p.name.startswith("testhook"):
-            z.write(p, "worldbuilder/" + rel.as_posix())
+    for p in files:
+        z.write(p, "worldbuilder/" + p.relative_to(root).as_posix())
 data = buf.getvalue()
 b64 = base64.b64encode(data).decode()
 head = r'''@echo off
