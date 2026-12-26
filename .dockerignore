@@ -1,0 +1,6 @@
+.git
+dist
+docs
+*.exe
+*.cmd
+*.sh
