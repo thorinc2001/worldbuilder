@@ -1,3 +1,4 @@
 dist/
 *.exe
 Install World Builder.cmd
+.DS_Store
